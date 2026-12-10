@@ -8,25 +8,39 @@ try {
     $payload = $rawInput | ConvertFrom-Json
 } catch { exit 0 }
 
-# --- Dark Blue Minimalist Palette ---
-$ESC         = [char]27
-$RESET       = "$ESC[0m"
-$BOLD        = "$ESC[1m"
-$C_DARK_BLUE = "$ESC[38;5;32m"   # Deep Sapphire Blue
-$C_SLATE     = "$ESC[38;5;67m"   # Slate Blue
-$C_MUTED     = "$ESC[38;5;244m"  # Graphite
-$C_DARK      = "$ESC[38;5;238m"  # Dark gray
-$C_WHITE     = "$ESC[38;5;253m"  # Crisp off-white
-$C_WARN      = "$ESC[38;5;221m"  # Amber
-$C_ALERT     = "$ESC[38;5;203m"  # Coral red
+# --- Vivid High-Contrast Palette (matte black friendly, no pastels) ---
+$ESC      = [char]27
+$RESET    = "$ESC[0m"
+$BOLD     = "$ESC[1m"
+$C_AGY = "$ESC[38;2;0;229;255m"    # Vivid cyan (primary, ctx bar)
+$C_FROST  = "$ESC[38;2;58;141;255m"   # Vivid blue (5h bar)
+$C_SLATE  = "$ESC[38;2;255;140;0m"    # Vivid orange (folder, git, 7d bar)
+$C_MUTED  = "$ESC[38;2;150;150;150m"  # Neutral gray (labels, separators)
+$C_DARK   = "$ESC[38;2;55;55;55m"     # Empty bar segments
+$C_WHITE  = "$ESC[38;2;255;255;255m"  # Pure white
+$C_WARN   = "$ESC[38;2;255;214;10m"   # Vivid yellow (cost, >=65%)
+$C_ALERT  = "$ESC[38;2;255;59;78m"    # Vivid red (>=85%)
+$C_GREEN  = "$ESC[38;2;43;224;74m"    # Vivid green (+lines)
+$C_RED    = "$ESC[38;2;255;59;78m"    # Vivid red (-lines)
+$C_SESSION = "$ESC[38;2;0;229;255m"   # Session name (vivid cyan)
 
 $GLYPH_AGY = [char]0x25C6  # ◆
-$GLYPH_SEP = [char]0x00B7  # ·
-$GLYPH_BAR = [char]0x2501  # ━
-$GLYPH_GIT = [char]0x2387  # ⎇
-$GLYPH_CLK = [char]0x23F1  # ⏱
+$GLYPH_SEP    = [char]0x00B7  # ·
+$GLYPH_BAR    = [char]0x2501  # ━
+$GLYPH_GIT    = [char]0x2387  # ⎇
+$GLYPH_UP     = [char]0x2191  # up arrow (commits ahead)
+$GLYPH_DOWN   = [char]0x2193  # down arrow (commits behind)
+$GLYPH_TIMER  = [char]0x23F1  # stopwatch (session time)
+$GLYPH_WARN   = [char]0x26A0  # warning sign (7d quota >= 85%)
 
 $C_SEP = " ${C_MUTED}${GLYPH_SEP}${RESET} "
+
+function Format-Number($num) {
+    if ($null -eq $num -or $num -le 0) { return "0" }
+    if ($num -ge 1000000) { return "$([math]::Round($num / 1000000.0, 1))M" }
+    elseif ($num -ge 1000) { return "$([math]::Round($num / 1000.0, 1))k" }
+    else { return "$num" }
+}
 
 function Get-ResetTimeStrs([int64]$unixSeconds, [bool]$is7Day) {
     if (-not $unixSeconds) { return @{ Abs = ""; Rel = "" } }
@@ -58,17 +72,6 @@ function Get-ResetTimeStrs([int64]$unixSeconds, [bool]$is7Day) {
     }
     
     return @{ Abs = $timeAbs; Rel = $timeRel }
-}
-
-function Get-Bar([double]$pct, [int]$width = 10, $activeColor = $C_DARK_BLUE) {
-    $p = [math]::Max(0.0, [math]::Min(100.0, $pct))
-    $filled = [int][math]::Round(($p / 100.0) * $width)
-    if ($filled -gt $width) { $filled = $width }
-    $empty = $width - $filled
-    $cBar = if ($p -ge 85.0) { $C_ALERT } elseif ($p -ge 65.0) { $C_WARN } else { $activeColor }
-    $fStr = [string]$GLYPH_BAR * $filled
-    $eStr = [string]$GLYPH_BAR * $empty
-    return "${cBar}${fStr}${C_DARK}${eStr}${RESET}"
 }
 
 function Get-QuotaBucket($rawPayload, [string]$type) {
@@ -112,27 +115,77 @@ function Get-QuotaBucket($rawPayload, [string]$type) {
     return @{ Pct = $pct; UnixSeconds = $unixSec }
 }
 
-function Format-Number($num) {
-    if ($null -eq $num -or $num -le 0) { return "0" }
-    if ($num -ge 1000000) { return "$([math]::Round($num / 1000000.0, 1))M" }
-    elseif ($num -ge 1000) { return "$([math]::Round($num / 1000.0, 1))k" }
-    else { return "$num" }
+function Get-Bar([double]$pct, [int]$width = 10, $activeColor = $C_AGY) {
+    $p = [math]::Max(0, [math]::Min(100, $pct))
+    $filled = [int][math]::Round(($p / 100.0) * $width)
+    if ($filled -gt $width) { $filled = $width }
+    if ($filled -lt 0) { $filled = 0 }
+    $empty = $width - $filled
+    
+    $col = if ($p -ge 85.0) { $C_ALERT } elseif ($p -ge 65.0) { $C_WARN } else { $activeColor }
+    $fStr = [string]$GLYPH_BAR * $filled
+    $eStr = [string]$GLYPH_BAR * $empty
+    return "${col}${fStr}${C_DARK}${eStr}${RESET}"
 }
 
-# 1. Model & Reasoning Tier
-$modelName = "Gemini"
-if ($payload.model -and $payload.model.display_name) { $modelName = $payload.model.display_name }
+# 1. Model & Reasoning Effort
+$modelName = "agy"
+if ($payload.model -is [string]) {
+    $modelName = $payload.model
+} elseif ($payload.model) {
+    if ($payload.model.display_name) { $modelName = $payload.model.display_name }
+    elseif ($payload.model.id) { $modelName = $payload.model.id }
+}
+
+function Get-EffortString($val) {
+    if ($null -eq $val) { return "" }
+    if ($val -is [string]) {
+        if ($val -match 'level=([^;}]+)') { return $matches[1].Trim() }
+        return $val.Trim()
+    }
+    if ($val -is [psobject] -or $val -is [hashtable]) {
+        if ($val.level) { return [string]$val.level }
+        if ($val.Level) { return [string]$val.Level }
+        if ($val.effort) { return [string]$val.effort }
+        if ($val.effortLevel) { return [string]$val.effortLevel }
+    }
+    return ""
+}
+
+# Extract Effort Level from payload or settings.json
+$effort = ""
+if ($payload.effort) { $effort = Get-EffortString $payload.effort }
+elseif ($payload.model -is [psobject] -and $payload.model.effort) { $effort = Get-EffortString $payload.model.effort }
+elseif ($payload.model -is [psobject] -and $payload.model.effort_level) { $effort = Get-EffortString $payload.model.effort_level }
+
+$homeDir = $env:USERPROFILE
+
+$paramText = ""
+if ($payload.model -is [psobject] -and $payload.model.param_summary) {
+    $paramText = [string]$payload.model.param_summary
+}
+
+$summaryItems = @()
+if ($paramText) { $summaryItems += $paramText }
+if ($effort) {
+    $capEffort = (Get-Culture).TextInfo.ToTitleCase($effort.ToLower())
+    if ($paramText -notmatch $capEffort) {
+        $summaryItems += $capEffort
+    }
+}
+
 $modelSummary = ""
-if ($payload.model -and $payload.model.param_summary) { $modelSummary = " ${C_MUTED}($($payload.model.param_summary))${RESET}" }
-if ($payload.model -and $payload.model.max_mode) { $modelSummary += " ${C_ALERT}[MAX]${RESET}" }
-$modelPart = "${C_DARK_BLUE}${GLYPH_AGY} ${C_WHITE}${BOLD}${modelName}${RESET}${modelSummary}"
+if ($summaryItems.Count -gt 0) {
+    $modelSummary = " ${C_MUTED}($($summaryItems -join " $GLYPH_SEP "))${RESET}"
+}
+$modelPart = "${C_AGY}${GLYPH_AGY} ${C_WHITE}${BOLD}${modelName}${RESET}${modelSummary}"
+if ($payload.model -is [psobject] -and $payload.model.max_mode) { $modelPart += " ${C_ALERT}[MAX]${RESET}" }
 
 # 2. Workspace Directory
 $workDir = ""
 if ($payload.workspace -and $payload.workspace.current_dir) { $workDir = $payload.workspace.current_dir }
 elseif ($payload.cwd) { $workDir = $payload.cwd }
 
-$homeDir = $env:USERPROFILE
 $dirDisplay = "workspace"
 if ($workDir) {
     if ($homeDir -and $workDir.StartsWith($homeDir, [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -144,18 +197,97 @@ if ($workDir) {
 }
 $dirPart = "${C_SLATE}${dirDisplay}${RESET}"
 
-# 3. Git Status
-$gitPart = ""
-if ($workDir -and (Test-Path $workDir)) {
+# 3. Git Status (cached for a few seconds per directory; git is the slowest part)
+$gitCacheTtl = 3
+if (-not [string]::IsNullOrEmpty($env:AGY_STATUSLINE_GIT_TTL)) {
+    $ttlParsed = 0
+    $gitCacheTtl = if ([int]::TryParse($env:AGY_STATUSLINE_GIT_TTL, [ref]$ttlParsed) -and $ttlParsed -ge 0) { $ttlParsed } else { 0 }
+}
+
+function Get-GitInfo([string]$dir) {
+    # Returns @(inRepo, branch, hash, dirty, ahead, behind) as strings
+    # Cast to string: when git prints nothing, "$null -notmatch" would be falsy
+    $isGit = [string](git -C $dir rev-parse --is-inside-work-tree 2>$null)
+    if ($isGit -notmatch "true") { return @("0", "", "", "0", "", "") }
+    $branch = (git -C $dir symbolic-ref --short -q HEAD 2>$null | Out-String).Trim()
+    if (-not $branch) { $branch = "detached" }
+    $hash = (git -C $dir rev-parse --short HEAD 2>$null | Out-String).Trim()
+    $status = (git -C $dir status --porcelain 2>$null | Out-String).Trim()
+    $dirty = if ($status) { "1" } else { "0" }
+    $ahead = ""; $behind = ""
+    # "behind<TAB>ahead" relative to the upstream branch, if one is set
+    $counts = (git -C $dir rev-list --left-right --count '@{upstream}...HEAD' 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -eq 0 -and $counts -match '^(\d+)\s+(\d+)$') {
+        $behind = $matches[1]; $ahead = $matches[2]
+    }
+    return @("1", $branch, $hash, $dirty, $ahead, $behind)
+}
+
+function Get-GitCacheDir {
+    # Per-user location only (never a shared temp folder)
+    $base = $env:LOCALAPPDATA
+    if (-not $base) { $base = $env:XDG_CACHE_HOME }
+    if (-not $base -and $HOME) { $base = Join-Path $HOME ".cache" }
+    if (-not $base) { return $null }
+    $dir = Join-Path $base "antigravity-statusline"
     try {
-        $isGit = git -C $workDir rev-parse --is-inside-work-tree 2>$null
-        if ($isGit -match "true") {
-            $branch = (git -C $workDir branch --show-current 2>$null | Out-String).Trim()
-            $hash = (git -C $workDir rev-parse --short HEAD 2>$null | Out-String).Trim()
-            $status = (git -C $workDir status --porcelain 2>$null | Out-String).Trim()
-            $dirtyMark = if ($status) { "${C_WARN}*${RESET}" } else { "" }
-            $gitPart = "${C_SLATE}${GLYPH_GIT} ${branch}${dirtyMark}${RESET}"
-            if ($hash) { $gitPart += " ${C_MUTED}(${hash})${RESET}" }
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null }
+        $item = Get-Item -LiteralPath $dir -Force -ErrorAction Stop
+        # Refuse anything that is not a plain directory (symlink / junction / file)
+        if (-not $item.PSIsContainer) { return $null }
+        if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $null }
+        # pwsh on Linux/macOS: keep the folder private (Windows LOCALAPPDATA is already per-user)
+        if ((Get-Variable IsWindows -ErrorAction SilentlyContinue) -and -not $IsWindows) { chmod 700 $dir 2>$null }
+        return $dir
+    } catch { return $null }
+}
+
+function Get-GitInfoCached([string]$dir) {
+    if ($gitCacheTtl -le 0) { return Get-GitInfo $dir }
+    $cacheDir = Get-GitCacheDir
+    if (-not $cacheDir) { return Get-GitInfo $dir }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $keyBytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($dir.ToLowerInvariant()))
+    $key = -join ($keyBytes[0..7] | ForEach-Object { $_.ToString("x2") })
+    $cacheFile = Join-Path $cacheDir "git-$key"
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $sepChar = [char]0x1F
+    try {
+        if (Test-Path -LiteralPath $cacheFile -PathType Leaf) {
+            $fi = Get-Item -LiteralPath $cacheFile -Force
+            if (-not ($fi.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+                $lines = @([System.IO.File]::ReadAllLines($cacheFile, [System.Text.Encoding]::UTF8))
+                $ts = [int64]0
+                if ($lines.Count -eq 2 -and $lines[0] -match '^\d{1,12}$' -and [int64]::TryParse($lines[0], [ref]$ts)) {
+                    $age = $now - $ts
+                    $fields = $lines[1].Split($sepChar)
+                    if ($age -ge 0 -and $age -lt $gitCacheTtl -and $fields.Count -eq 6) { return $fields }
+                }
+            }
+        }
+    } catch {}
+    $info = Get-GitInfo $dir
+    try {
+        $tmp = Join-Path $cacheDir (".tmp." + [guid]::NewGuid().ToString("N"))
+        [System.IO.File]::WriteAllText($tmp, "$now`n$($info -join $sepChar)`n", (New-Object System.Text.UTF8Encoding($false)))
+        [System.IO.File]::Copy($tmp, $cacheFile, $true)
+        [System.IO.File]::Delete($tmp)
+    } catch {
+        if ($tmp -and (Test-Path -LiteralPath $tmp)) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
+    return $info
+}
+
+$gitPart = ""
+if ($workDir -and (Test-Path -LiteralPath $workDir)) {
+    try {
+        $g = Get-GitInfoCached $workDir
+        if ($g[0] -eq "1") {
+            $dirtyMark = if ($g[3] -eq "1") { "${C_WARN}*${RESET}" } else { "" }
+            $gitPart = "${C_SLATE}${GLYPH_GIT} $($g[1])${dirtyMark}${RESET}"
+            if ($g[4] -match '^\d+$' -and [int]$g[4] -gt 0) { $gitPart += " ${C_GREEN}${GLYPH_UP}$($g[4])${RESET}" }
+            if ($g[5] -match '^\d+$' -and [int]$g[5] -gt 0) { $gitPart += " ${C_ALERT}${GLYPH_DOWN}$($g[5])${RESET}" }
+            if ($g[2]) { $gitPart += " ${C_MUTED}($($g[2]))${RESET}" }
         }
     } catch {}
 }
@@ -163,88 +295,126 @@ if (-not $gitPart) {
     $gitPart = "${C_MUTED}(local)${RESET}"
 }
 
-# 4. Session Identity (Only if custom name is set)
+# 4. Session Name
 $sessionPart = ""
 if ($payload.session_name) {
-    $sessionPart = "${C_SLATE}[$($payload.session_name)]${RESET}"
+    $sessionPart = "${C_SESSION}[$($payload.session_name)]${RESET}"
 }
 
-# 5. Session Elapsed Time
-$elapsedPart = ""
-if ($payload.transcript_path -and (Test-Path $payload.transcript_path)) {
+# 5. Cost
+$costPart = ""
+if ($payload.cost -and $null -ne $payload.cost.total_cost_usd) {
+    $costVal = [double]$payload.cost.total_cost_usd
+    if ($costVal -gt 0) {
+        $costPart = "${C_WARN}`$$([math]::Round($costVal, 3))${RESET}"
+    }
+}
+
+# 6. Diffs
+$diffPart = ""
+if ($payload.cost -and ($null -ne $payload.cost.total_lines_added -or $null -ne $payload.cost.total_lines_removed)) {
+    $add = if ($payload.cost.total_lines_added) { $payload.cost.total_lines_added } else { 0 }
+    $rem = if ($payload.cost.total_lines_removed) { $payload.cost.total_lines_removed } else { 0 }
+    if ($add -gt 0 -or $rem -gt 0) {
+        $diffPart = "${C_GREEN}+$add${RESET}${C_MUTED}/${RESET}${C_RED}-$rem${RESET}"
+    }
+}
+
+# 5b. Session time & burn rate ($/h shown once the session is at least 5 minutes old)
+$timePart = ""
+if ($payload.cost -and $null -ne $payload.cost.total_duration_ms) {
+    $durMs = 0.0
+    if ([double]::TryParse([string]$payload.cost.total_duration_ms, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$durMs) -and $durMs -gt 0) {
+        $totalMin = [int][math]::Floor($durMs / 60000)
+        $h = [int][math]::Floor($totalMin / 60); $m = $totalMin % 60
+        $durFmt = if ($h -gt 0) { "${h}h ${m}m" } elseif ($m -gt 0) { "${m}m" } else { "<1m" }
+        $timePart = "${C_MUTED}${GLYPH_TIMER} ${C_WHITE}${durFmt}${RESET}"
+        if ($durMs -ge 300000 -and $payload.cost.total_cost_usd -and [double]$payload.cost.total_cost_usd -gt 0) {
+            $rate = [double]$payload.cost.total_cost_usd / ($durMs / 3600000.0)
+            $rateFmt = $rate.ToString("0.00", [System.Globalization.CultureInfo]::InvariantCulture)
+            $timePart += " ${C_MUTED}${GLYPH_SEP}${RESET} ${C_WARN}`$${rateFmt}/h${RESET}"
+        }
+    }
+}
+
+# No duration in the payload: use the age of the transcript file
+if (-not $timePart -and $payload.transcript_path -and (Test-Path -LiteralPath $payload.transcript_path)) {
     try {
-        $tFile = Get-Item $payload.transcript_path
-        $diff = [DateTime]::UtcNow - $tFile.CreationTimeUtc
-        $m = [math]::Floor($diff.TotalMinutes)
-        $elapsedStr = if ($m -ge 60) { "$([math]::Floor($m/60))h $($m%60)m" } else { "${m}m" }
-        $elapsedPart = "${C_MUTED}${GLYPH_CLK} ${elapsedStr}${RESET}"
+        $age = [DateTime]::UtcNow - (Get-Item -LiteralPath $payload.transcript_path).CreationTimeUtc
+        $totalMin = [int][math]::Floor($age.TotalMinutes)
+        $h = [int][math]::Floor($totalMin / 60); $m = $totalMin % 60
+        $durFmt = if ($h -gt 0) { "${h}h ${m}m" } elseif ($m -gt 0) { "${m}m" } else { "<1m" }
+        $timePart = "${C_MUTED}${GLYPH_TIMER} ${C_WHITE}${durFmt}${RESET}"
     } catch {}
 }
 
-# Assemble Line 1
+# Build Line 1
 $line1Parts = @($modelPart, $dirPart, $gitPart)
 if ($sessionPart) { $line1Parts += $sessionPart }
-if ($elapsedPart) { $line1Parts += $elapsedPart }
-if ($badges.Count -gt 0) { $line1Parts += ($badges -join " ") }
+if ($costPart) { $line1Parts += $costPart }
+if ($timePart) { $line1Parts += $timePart }
+if ($diffPart) { $line1Parts += $diffPart }
 $line1 = ($line1Parts -join $C_SEP)
 
-# --- Line 2: Context Window & Weekly Limit ---
-$usedPct = 0.0
-$inputTokens = 0
-$outputTokens = 0
-$contextSize = 1048576
+# --- LINE 2: Context Window & Rate Limits ---
+$line2Parts = @()
 
+# Context Window
 if ($payload.context_window) {
-    if ($null -ne $payload.context_window.used_percentage) { $usedPct = [double]$payload.context_window.used_percentage }
-    if ($payload.context_window.total_input_tokens) { $inputTokens = $payload.context_window.total_input_tokens }
-    if ($payload.context_window.total_output_tokens) { $outputTokens = $payload.context_window.total_output_tokens }
-    if ($payload.context_window.context_window_size) { $contextSize = $payload.context_window.context_window_size }
+    $ctxUsed = 0.0
+    $inTok = $null
+    $maxTok = $null
+    if ($payload.context_window -is [double] -or $payload.context_window -is [int]) {
+        $ctxUsed = [double]$payload.context_window
+    } elseif ($payload.context_window -is [psobject]) {
+        if ($null -ne $payload.context_window.used_percentage) {
+            $ctxUsed = [double]$payload.context_window.used_percentage
+        }
+        $inTok = $payload.context_window.total_input_tokens
+        $maxTok = $payload.context_window.context_window_size
+        if (-not $maxTok) { $maxTok = 1048576 }
+    }
+    $bar = Get-Bar -pct $ctxUsed -width 10 -activeColor $C_AGY
+    $cVal = if ($ctxUsed -ge 85.0) { $C_ALERT } elseif ($ctxUsed -ge 65.0) { $C_WARN } else { $C_AGY }
+    
+    $tokStr = ""
+    if ($null -ne $inTok -and $null -ne $maxTok) {
+        $tokStr = " ${C_MUTED}(In: ${C_AGY}$(Format-Number $inTok)${C_MUTED} / $(Format-Number $maxTok))${RESET}"
+    }
+    $line2Parts += "${C_MUTED}ctx:${RESET} ${bar} ${cVal}$([math]::Round($ctxUsed, 1))%${RESET}${tokStr}"
 }
 
-$bar = Get-Bar -pct $usedPct -width 10 -activeColor $C_DARK_BLUE
-$pctDisplay = "$([math]::Round($usedPct, 1))%"
-$fIn  = Format-Number $inputTokens
-$fMax = Format-Number $contextSize
-$fOut = Format-Number $outputTokens
-$tokenDetails = "${C_MUTED}(In: ${C_DARK_BLUE}${fIn}${C_MUTED} / ${fMax} | Out: ${C_DARK_BLUE}${fOut}${C_MUTED})${RESET}"
-$cVal = if ($usedPct -ge 85.0) { $C_ALERT } elseif ($usedPct -ge 65.0) { $C_WARN } else { $C_DARK_BLUE }
-$ctxPart = "${C_MUTED}ctx:${RESET} ${bar} ${cVal}${pctDisplay}${RESET} ${tokenDetails}"
-
-# 5-Hour Limit / Quota
+# 5-Hour Rate Limit
 $b5 = Get-QuotaBucket $payload "5h"
-$part5h = ""
 if ($null -ne $b5) {
-    $pct5 = $b5.Pct
-    $bar5 = Get-Bar -pct $pct5 -width 8 -activeColor $C_DARK_BLUE
-    $cVal5 = if ($pct5 -ge 85.0) { $C_ALERT } elseif ($pct5 -ge 65.0) { $C_WARN } else { $C_DARK_BLUE }
-    $resetStr5 = ""
+    $pct = $b5.Pct
+    $bar = Get-Bar -pct $pct -width 8 -activeColor $C_FROST
+    $cVal = if ($pct -ge 85.0) { $C_ALERT } elseif ($pct -ge 65.0) { $C_WARN } else { $C_FROST }
+    $resetStr = ""
     if ($b5.UnixSeconds -gt 0) {
-        $rStrs5 = Get-ResetTimeStrs $b5.UnixSeconds $false
-        $resetStr5 = " ${C_MUTED}($($rStrs5.Abs) ${GLYPH_SEP} $($rStrs5.Rel))${RESET}"
+        $rStrs = Get-ResetTimeStrs $b5.UnixSeconds $false
+        $resetStr = " ${C_MUTED}($($rStrs.Abs) ${GLYPH_SEP} $($rStrs.Rel))${RESET}"
     }
-    $part5h = "${C_MUTED}5h:${RESET} ${bar5} ${cVal5}$([math]::Round($pct5, 1))%${RESET}${resetStr5}"
+    $line2Parts += "${C_MUTED}5h:${RESET} ${bar} ${cVal}$([math]::Round($pct, 1))%${RESET}${resetStr}"
 }
 
-# Weekly Limit (7d Rate Limit / Quota)
+# 7-Day Rate Limit
 $b7 = Get-QuotaBucket $payload "7d"
-$part7d = ""
 if ($null -ne $b7) {
-    $pct7 = $b7.Pct
-    $bar7 = Get-Bar -pct $pct7 -width 8 -activeColor $C_SLATE
-    $cVal7 = if ($pct7 -ge 85.0) { $C_ALERT } elseif ($pct7 -ge 65.0) { $C_WARN } else { $C_SLATE }
-    $resetStr7 = ""
+    $pct = $b7.Pct
+    $bar = Get-Bar -pct $pct -width 8 -activeColor $C_SLATE
+    $cVal = if ($pct -ge 85.0) { $C_ALERT } elseif ($pct -ge 65.0) { $C_WARN } else { $C_SLATE }
+    $resetStr = ""
     if ($b7.UnixSeconds -gt 0) {
-        $rStrs7 = Get-ResetTimeStrs $b7.UnixSeconds $true
-        $resetStr7 = " ${C_MUTED}($($rStrs7.Abs) ${GLYPH_SEP} $($rStrs7.Rel))${RESET}"
+        $rStrs = Get-ResetTimeStrs $b7.UnixSeconds $true
+        $resetStr = " ${C_MUTED}($($rStrs.Abs) ${GLYPH_SEP} $($rStrs.Rel))${RESET}"
     }
-    $part7d = "${C_MUTED}7d:${RESET} ${bar7} ${cVal7}$([math]::Round($pct7, 1))%${RESET}${resetStr7}"
+    $warn7 = if ($pct -ge 85.0) { "${C_ALERT}${BOLD}${GLYPH_WARN}${RESET} " } else { "" }
+    $line2Parts += "${warn7}${C_MUTED}7d:${RESET} ${bar} ${cVal}$([math]::Round($pct, 1))%${RESET}${resetStr}"
 }
 
-$versionBadge = if ($payload.version) { "${C_DARK_BLUE}agy v$($payload.version)${RESET}" } else { "${C_DARK_BLUE}agy${RESET}" }
-
-$line2Parts = @($ctxPart)
-if ($part5h) { $line2Parts += $part5h }
-if ($part7d) { $line2Parts += $part7d }
+# Version Badge
+$versionBadge = if ($payload.version) { "${C_AGY}agy v$($payload.version)${RESET}" } else { "${C_AGY}agy${RESET}" }
 $line2Parts += $versionBadge
 $line2 = ($line2Parts -join $C_SEP)
 
