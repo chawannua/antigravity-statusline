@@ -1,9 +1,16 @@
 {
   "version": "1.2.0",
-  "cwd": "C:\\Users\\Chawan.CHAWANNUA\\projects\\demo",
+  "cwd": "C:\\Users\\demo\\projects\\demo",
+  "session_name": "",
   "model": {
     "display_name": "Gemini 3.8 Flash",
     "param_summary": "High"
+  },
+  "cost": {
+    "total_cost_usd": 0.92,
+    "total_duration_ms": 840000,
+    "total_lines_added": 128,
+    "total_lines_removed": 37
   },
   "context_window": {
     "used_percentage": 19.6,
@@ -17,7 +24,7 @@
       "reset_in_seconds": 11460
     },
     "gemini-weekly": {
-      "remaining_fraction": 0.194,
+      "remaining_fraction": 0.126,
       "reset_in_seconds": 322800
     }
   }
